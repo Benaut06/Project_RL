@@ -1,0 +1,23 @@
+<nodes>
+<node id="c_0_0" x="0" y="0" type="traffic_light"/>
+<node id="c_0_1" x="200" y="0" type="traffic_light"/>
+<node id="c_0_2" x="400" y="0" type="traffic_light"/>
+<node id="c_1_0" x="0" y="-200" type="traffic_light"/>
+<node id="c_1_1" x="200" y="-200" type="traffic_light"/>
+<node id="c_1_2" x="400" y="-200" type="traffic_light"/>
+<node id="c_2_0" x="0" y="-400" type="traffic_light"/>
+<node id="c_2_1" x="200" y="-400" type="traffic_light"/>
+<node id="c_2_2" x="400" y="-400" type="traffic_light"/>
+<node id="b_N_0" x="0" y="200" type="priority"/>
+<node id="b_S_0" x="0" y="-600" type="priority"/>
+<node id="b_W_0" x="-200" y="0" type="priority"/>
+<node id="b_E_0" x="600" y="0" type="priority"/>
+<node id="b_N_1" x="200" y="200" type="priority"/>
+<node id="b_S_1" x="200" y="-600" type="priority"/>
+<node id="b_W_1" x="-200" y="-200" type="priority"/>
+<node id="b_E_1" x="600" y="-200" type="priority"/>
+<node id="b_N_2" x="400" y="200" type="priority"/>
+<node id="b_S_2" x="400" y="-600" type="priority"/>
+<node id="b_W_2" x="-200" y="-400" type="priority"/>
+<node id="b_E_2" x="600" y="-400" type="priority"/>
+</nodes>
