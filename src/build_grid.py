@@ -45,7 +45,7 @@ net = os.path.join(OUT, "grid.net.xml")
 subprocess.run([os.path.join(BIN, "netconvert.exe"), "-n", nod, "-e", edg, "-o", net], check=True)
 
 subprocess.run([sys.executable, os.path.join(TOOLS, "randomTrips.py"),
-                "-n", net, "-e", "3600", "-p", "2", "--fringe-factor", "1000",
+                "-n", net, "-e", "3600", "-p", "0.5", "--fringe-factor", "1000",
                 "--seed", "42", "-r", os.path.join(OUT, "grid.rou.xml"),
                 "-o", os.path.join(OUT, "trips.xml"), "--validate"], check=True)
 print("ok")
