@@ -7,6 +7,9 @@ NET = os.path.join("data", "sumo", "grid.net.xml")
 ROU = os.path.join("data", "sumo", "grid.rou.xml")
 os.makedirs("outputs", exist_ok=True)
 
+def make_policy(env, conn, closures, rng):
+    return lambda obs: {a: int(rng.integers(env.action_space(a).n)) for a in env.agents}
+
 if __name__ == "__main__":
     env = sumo_rl.parallel_env(
         net_file=NET, route_file=ROU, use_gui=False,

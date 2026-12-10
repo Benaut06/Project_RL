@@ -1,5 +1,5 @@
 import os, sys
-sys.path.insert(0, "src")   # pour importer closures et config
+sys.path.insert(0, "src")   # for closures and config
 import sumo_rl
 from closures import RoadClosures, candidate_edges
 from common import build_phase_lanes
@@ -8,19 +8,26 @@ NET = os.path.join("data", "sumo", "grid.net.xml")
 ROU = os.path.join("data", "sumo", "grid.rou.xml")
 os.makedirs("outputs", exist_ok=True)
 
-green = 30 # durée du feu vert
-yellow = 3 # durée du feu orange
-seed = 0 # graine
+green = 30 # green duration
+yellow = 3 # yellow duration
+seed = 0 # seed
 
-def phase_counts(conn, lanes_per_phase):
-    """Compte le nombre de véhicules par phase"""
-    return [sum(conn.lane.getLastStepVehicleNumber(l) for l in lanes) # getLastStepHaltingNumber pour compter seulement les véhicules arrêtés
-            for lanes in lanes_per_phase]
+def phase_counts(conn, lanes_per_phase, halting=False):
+    """Vehicle count per phase (halting=True: stopped vehicles only)."""
+    fn = conn.lane.getLastStepHaltingNumber if halting else conn.lane.getLastStepVehicleNumber
+    return [sum(fn(l) for l in lanes) for lanes in lanes_per_phase]
 
-def choose_action(env, ts_id, conn, phase_lanes):
-    """Choisit l'action"""
-    counts = phase_counts(conn, phase_lanes[ts_id])
+def choose_action(env, ts_id, conn, phase_lanes, halting=False):
+    """Pick phase with highest count."""
+    counts = phase_counts(conn, phase_lanes[ts_id], halting)
+    # argmax phase
     return max(range(len(counts)), key=counts.__getitem__)
+
+def make_policy(env, conn, closures, rng, count="all"):
+    """count: "all" (all vehicles) or "halting" (halting only)."""
+    phase_lanes = {a: build_phase_lanes(env, a) for a in env.agents}
+    halting = (count == "halting")
+    return lambda obs: {a: choose_action(env, a, conn, phase_lanes, halting) for a in env.agents}
 
 def run(green=green, seed=seed):
     env = sumo_rl.parallel_env(
@@ -35,18 +42,16 @@ def run(green=green, seed=seed):
     env.reset(seed=seed)
     conn = env.unwrapped.env.sumo
     closures = RoadClosures(conn, candidate_edges(NET), seed=seed)
-    phase_lanes = {a: build_phase_lanes(env, a) for a in env.agents}
-    step = 1
+    act = make_policy(env, conn, closures, None)
 
+    # sim loop + road closures
     while env.agents:
-        actions = {a: choose_action(env, a, conn, phase_lanes) for a in env.agents}
-        env.step(actions)
+        env.step(act(None))
         closures.step(conn.simulation.getTime())
-        step += 1
 
     env.reset()
     env.close()
-    print("fini")
+    print("done")
 
 if __name__ == "__main__":
     run()

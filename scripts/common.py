@@ -1,5 +1,5 @@
 def build_phase_lanes(env, ts_id):
-    """Pour chaque phase verte : ensemble des voies entrantes qui passent au vert."""
+    # incoming lanes that get green in each green phase
     ts = env.unwrapped.env.traffic_signals[ts_id]
     links = ts.sumo.trafficlight.getControlledLinks(ts_id)
     phases = []

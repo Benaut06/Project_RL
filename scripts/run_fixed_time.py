@@ -1,5 +1,5 @@
 import os, sys
-sys.path.insert(0, "src")   # pour importer closures et config
+sys.path.insert(0, "src")   # for closures and config
 import sumo_rl
 from closures import RoadClosures, candidate_edges
 
@@ -7,9 +7,24 @@ NET = os.path.join("data", "sumo", "grid.net.xml")
 ROU = os.path.join("data", "sumo", "grid.rou.xml")
 os.makedirs("outputs", exist_ok=True)
 
-green = 30 # durée du feu vert
-yellow = 3 # durée du feu orange
-seed = 0 # graine
+green = 7 # green duration
+yellow = 3 # yellow duration
+seed = 0 # seed
+
+
+def make_policy(env, conn, closures, rng, green_steps=1):
+    """Fixed-time baseline: advance phase every `green_steps` decision steps.
+    Effective green ≈ green_steps * delta_time - yellow."""
+    n_act = {a: env.action_space(a).n for a in env.agents}
+    step = [0]
+
+    def act(obs):
+        phase = step[0] // green_steps
+        step[0] += 1
+        # cycle phases per TLS
+        return {a: phase % n_act[a] for a in env.agents}
+    return act
+
 
 def run(green=green, seed=seed):
     env = sumo_rl.parallel_env(
@@ -22,19 +37,18 @@ def run(green=green, seed=seed):
             additional_sumo_cmd="--device.rerouting.probability 1 --device.rerouting.period 20 --ignore-route-errors true",
         )
     env.reset(seed=seed)
-    conn = env.unwrapped.env.sumo          # connexion TraCI (existe après reset)
+    conn = env.unwrapped.env.sumo          # TraCI handle (available after reset)
     closures = RoadClosures(conn, candidate_edges(NET), seed=seed)
-    step = 1
+    act = make_policy(env, conn, closures, None, green_steps=1)  # delta_time = green + yellow: advances every step
 
+    # sim loop + road closures
     while env.agents:
-        actions = {a: step % env.action_space(a).n for a in env.agents} # Changement de direction une fois sur 2
-        env.step(actions)
+        env.step(act(None))
         closures.step(conn.simulation.getTime())
-        step += 1
 
     env.reset()
     env.close()
-    print("fini")
+    print("done")
 
 if __name__ == "__main__":
     run()

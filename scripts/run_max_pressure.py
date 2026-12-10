@@ -1,5 +1,5 @@
 import os, sys
-sys.path.insert(0, "src")   # pour importer closures et config
+sys.path.insert(0, "src")   # for closures and config
 import sumo_rl
 from closures import RoadClosures, candidate_edges
 
@@ -7,17 +7,18 @@ NET = os.path.join("data", "sumo", "grid.net.xml")
 ROU = os.path.join("data", "sumo", "grid.rou.xml")
 os.makedirs("outputs", exist_ok=True)
 
-green = 30 # durée du feu vert
-yellow = 3 # durée du feu orange
-seed = 0 # graine
+green = 30 # green duration
+yellow = 3 # yellow duration
+seed = 0 # seed
 
 def build_phase_movements(env, ts_id):
-    """Pour chaque phase verte : liste de couples (voie_entrée, voie_sortie)."""
+    """List of (in_lane, out_lane) movements per green phase."""
     ts = env.unwrapped.env.traffic_signals[ts_id]
     links = ts.sumo.trafficlight.getControlledLinks(ts_id)
     phases = []
     for phase in ts.green_phases:
         moves = set()
+        # collect green movements
         for i, c in enumerate(phase.state):
             if c in "Gg":
                 for in_lane, out_lane, _ in links[i]:
@@ -25,27 +26,40 @@ def build_phase_movements(env, ts_id):
         phases.append(sorted(moves))
     return phases
 
-def phase_pressures(conn, movements):
-    """Calcule la pression de chaque phase (ensemble de mouvement compatible)"""
+def phase_pressures(conn, movements, closed=()):
+    """Phase pressure. Ignores movements into closed lanes;
+    gives -1e9 if all target lanes for a phase are closed."""
     pressures = []
     for moves in movements:
-        p = 0
-        for in_lane, out_lane in moves:
-            n_in = conn.lane.getLastStepVehicleNumber(in_lane)
-            n_out = conn.lane.getLastStepVehicleNumber(out_lane)
-            p += n_in - n_out
-        pressures.append(p)
+        usable = [(i, o) for i, o in moves if o not in closed]
+        if not usable:
+            pressures.append(-1e9)
+            continue
+        # in_count - out_count
+        pressures.append(sum(conn.lane.getLastStepVehicleNumber(i)
+                             - conn.lane.getLastStepVehicleNumber(o)
+                             for i, o in usable))
     return pressures
 
-def choose_action(env, ts_id, conn, phase_moves, margin=0):
-    """Choisit l'action pour laquelle la pression est maximale"""
+def choose_action(env, ts_id, conn, phase_moves, margin=0, closed=()):
+    """Pick max-pressure phase (respecting margin)."""
     ts = env.unwrapped.env.traffic_signals[ts_id]
-    pressures = phase_pressures(conn, phase_moves[ts_id])
-    current = ts.green_phase  # index de la phase verte active
+    pressures = phase_pressures(conn, phase_moves[ts_id], closed)
+    current = ts.green_phase  # current green phase idx
     best = max(range(len(pressures)), key=pressures.__getitem__)
     if pressures[best] - pressures[current] <= margin:
-        return current # si pas assez d'écart, on reste
+        return current # keep current phase if gain is within margin
     return best
+
+def make_policy(env, conn, closures, rng, margin=0, closure_aware=False):
+    """closure_aware=True: skip movements into closed lanes."""
+    phase_moves = {a: build_phase_movements(env, a) for a in env.agents}
+
+    def act(obs):
+        # pass closed lanes only when closure_aware is on
+        closed = closures.closed_lanes if (closure_aware and closures is not None) else ()
+        return {a: choose_action(env, a, conn, phase_moves, margin, closed) for a in env.agents}
+    return act
 
 def run(green=green, seed=seed):
     env = sumo_rl.parallel_env(
@@ -60,18 +74,16 @@ def run(green=green, seed=seed):
     env.reset(seed=seed)
     conn = env.unwrapped.env.sumo
     closures = RoadClosures(conn, candidate_edges(NET), seed=seed)
-    phase_moves = {a: build_phase_movements(env, a) for a in env.agents}
-    step = 1
+    act = make_policy(env, conn, closures, None, margin=0) # raise margin to reduce switching
 
+    # sim loop + road closures
     while env.agents:
-        actions = {a: choose_action(env, a, conn, phase_moves, margin=0) for a in env.agents} # modifier la marge pour des changements moins fréquents
-        env.step(actions)
+        env.step(act(None))
         closures.step(conn.simulation.getTime())
-        step += 1
 
     env.reset()
     env.close()
-    print("fini")
+    print("done")
 
 if __name__ == "__main__":
     run()
