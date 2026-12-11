@@ -1,93 +1,122 @@
-# traffic-rl : contrôle de feux de circulation par RL avec perturbations
+# Traffic-rl
 
+Multi-agent reinforcement learning and baseline controllers for traffic signal control on a SUMO grid under dynamic road closures with automatic vehicle rerouting.
 
+## Modeling Overview
 
-## Choix de modélisation
+- **Agents**: One agent per signalized intersection (`3x3` grid = 9 agents; signal phases within each intersection are coordinated via SUMO).
+- **Graph Representation**: 9 nodes and 24 directed edges (12 bidirectional roads), expanded with reverse edges and a direction flag into `edge_index` of shape `(2, 48)` and `edge_attr` of shape `(48, 6)` (with node features `in_dim = 19` for the GNN-DQN model).
+- **Virtual Capacity**: Defined per direction in `src/capacity.py` (`DEFAULT_CAP = 30`, with custom overrides in `CAP`). Used for graph observations and occupancy metrics (`0` when closed, scaled by open/total lanes on partial closures; SUMO does not physically enforce it).
+- **Dynamic Closures**: Stochastic interior road closures drawn at each decision step (`delta_time = 10s`), configured in `src/config.py` (`P_CLOSE = 0.15`, `P_FULL = 0.9`, `DURATION = (60, 300)`, `MAX_CLOSED = 2`). Dynamic rerouting is enabled in SUMO so vehicles detour around blocked links.
 
-- **Agent** : 1 agent par carrefour (les feux d'un même carrefour sont coordonnés via les phases SUMO). Grille 3x3 = 9 agents.
-- **Graphe** : 9 nœuds, 24 arêtes orientées (12 routes x 2 sens). Dans le tenseur renvoyé, on ajoute les arêtes inverses avec un flag de direction (entrante / sortante) : `edge_index` de forme `(2, 48)`.
-- **Features d'arête** `[capacité, remplissage, place libre, direction]`, de forme `(48, 4)`.
-- **Capacité** : valeur **virtuelle**, définie par sens dans `src/capacity.py`. SUMO ne l'impose pas, elle sert au graphe et aux features.
-  - route fermée : capacité = 0 ;
-  - fermeture partielle : capacité x (voies ouvertes / voies totales) ;
-  - remplissage = véhicules arrêtés / capacité effective (0 si fermée).
-- **Fermetures** : tirage aléatoire à chaque pas de décision (proba, durée, nombre max réglables). Les routes fermées sont uniquement des routes intérieures (entre deux carrefours). Rerouting activé pour que les véhicules contournent.
+## Project Structure
 
-## Structure
-
-```
-projet_rl/
+```text
+RL/
 ├── README.md
 ├── requirements.txt
-├── data/sumo/              # réseau et trafic générés (non versionnés)
-├── outputs/                # CSV, modèles, plots (non versionnés)
+├── data/sumo/                  # generated SUMO network and route files
+├── outputs/                    # evaluation CSVs, tripinfo XMLs, checkpoints, and plots
 ├── src/
-│   ├── build_grid.py       # génère la grille SUMO (nœuds, arêtes, trafic)
-│   ├── capacity.py         # capacités par sens
-│   ├── config.py           # paramètres des fermetures + options SUMO
-│   ├── closures.py         # fermetures de routes (totales / partielles)
-│   ├── graph_obs.py        # graphe orienté + features d'arête
-│   ├── env_graph.py        # wrapper : renvoie x, edge_index, edge_attr
-│   ├── plot_map.py         # plot du réseau, des feux, des routes fermées
+│   ├── build_grid.py           # generates SUMO grid network and traffic routes
+│   ├── capacity.py             # nominal directional road capacities
+│   ├── closures.py             # full and partial road closure manager
+│   ├── config.py               # closure parameters and SUMO CLI flags
+│   ├── graph_obs.py            # directed TLS graph and edge feature builder
+│   ├── env_graph.py            # environment wrapper returning graph tensors
+│   ├── gnn_model.py            # GraphDQN architecture and batch topology helpers
+│   ├── dqn.py                  # replay buffer, epsilon-greedy selection, and DQN updates
+│   ├── evaluate.py             # unified benchmark and disruption-sweep runner
+│   └── plot_map.py             # network, signals, and closure visualization
 └── scripts/
-    ├── check_net.py        # vérifie le nombre de carrefours à feux
-    ├── run_random.py       # actions aléatoires
-    ├── test_graph.py       # test du graphe pendant les fermetures
-    ├── test_env_graph.py   # test du wrapper
-    └── plot_snapshot.py    # captures PNG de l'état à des instants donnés
+    ├── common.py               # shared phase-to-lane mapping helper
+    ├── check_net.py            # verifies signalized intersection count
+    ├── run_random.py           # random baseline
+    ├── run_fixed_time.py       # fixed-time baseline (fixed_k1, k2, k3, k5)
+    ├── run_greedy.py           # greedy baseline (greedy_all, greedy_halt)
+    ├── run_max_pressure.py     # max-pressure baseline (standard & closure-aware)
+    ├── run_q_learning.py       # tabular Q-learning (standard & closure-aware)
+    ├── select_q.py             # Q-table checkpoint selection
+    ├── run_dqn.py              # GNN-DQN inference policy loader
+    ├── inspect_pt.py           # inspects saved PyTorch checkpoints
+    ├── watch.py                # visualizes any method in sumo-gui
+    ├── test_graph.py           # tests graph construction under closures
+    ├── test_env_graph.py       # tests graph environment wrapper
+    ├── plot_snapshot.py        # renders network state snapshots
+    └── plot_pclose.py          # plots sensitivity curves across sweep parameters
 ```
 
-## Installation (Windows, PowerShell)
+## Setup
 
-1. Installer **SUMO** (installeur `.msi`, version stable, développé ici avec 1.28.0). Vérifier :
-   ```powershell
-   echo $env:SUMO_HOME
-   sumo --version
-   ```
-2. Python **3.11** :
+1. Install **SUMO** (tested with `1.28.0`) and ensure `SUMO_HOME` and `sumo` are configured.
+2. Create a Python `3.11` virtual environment and install dependencies:
+
    ```powershell
    py -3.11 -m venv .venv
    .venv\Scripts\Activate.ps1
    pip install --upgrade pip
    pip install -r requirements.txt
    ```
-3. **Piège connu** : avec un PettingZoo récent, sumo-rl plante (`TypeError: 'module' object is not callable`). Nous avons installé `pettingzoo==1.24.3`. 
 
-Sous Linux / macOS : `export SUMO_HOME=/usr/share/sumo` (adapter), `source .venv/bin/activate`, et remplacer `netgenerate.exe` / `netconvert.exe` par `netgenerate` / `netconvert` dans `build_grid.py`.
+   *Note*: `pettingzoo==1.24.3` is required for compatibility with `sumo-rl`. On Linux/macOS, activate `.venv/bin/activate` and replace `.exe` calls (`netgenerate.exe`, `netconvert.exe`) in `src/build_grid.py` if needed.
 
-## Utilisation
+## Usage
 
-Toutes les commandes se lancent **depuis la racine du projet**, venv activé.
+Run all commands from the project root (`RL/`) with the virtual environment activated.
+
+### 1. Build Network & Verify
 
 ```powershell
-# 1. Générer la grille et le trafic
-python src\build_grid.py
-python scripts\check_net.py data\sumo\grid.net.xml     # attendu : 9 carrefours avec feux
-
-# 2. Visualiser dans SUMO
-sumo-gui -n data\sumo\grid.net.xml -r data\sumo\grid.rou.xml --delay 200 # changer le delay si besoin
-
-# 3. Baselines
-python scripts\run_random.py
-
-# 4. Tests du graphe et du wrapper
-python scripts\test_graph.py
-python scripts\test_env_graph.py
-
-# 5. Captures de l'état (PNG dans outputs\plots\)
-python scripts\plot_snapshot.py
+python src/build_grid.py
+python scripts/check_net.py data/sumo/grid.net.xml
+python scripts/test_graph.py
+python scripts/test_env_graph.py
 ```
 
-Les CSV de métriques (`system_mean_waiting_time`, `system_mean_speed`, ...) sont écrits dans `outputs/` au `reset()` suivant la fin d'un épisode.
+### 2. Watch a Policy in SUMO-GUI
 
-## Paramètres réglables
+```powershell
+python scripts/watch.py --method greedy_all --closures 1
+python scripts/watch.py --method dqn --seed 100 --num-seconds 900 --delay 150
+```
 
-| Quoi | Où |
+### 3. Benchmark & Disruption Sweeps (`evaluate.py`)
+
+Available methods: `random`, `fixed_k1`, `fixed_k2`, `fixed_k3`, `fixed_k5`, `greedy_all`, `greedy_halt`, `maxpressure`, `maxpressure_closure`, `q_learning`, `q_aware`, `dqn` (methods with missing checkpoints are automatically skipped).
+
+```powershell
+# Quick sanity check
+python src/evaluate.py --methods fixed_k3 --seeds 100 --closures 0 --num-seconds 600
+
+# Full benchmark (with and without closures across default test seeds 100..104)
+python src/evaluate.py
+
+# Parameter sweeps (cartesian product; outputs runs.csv, summary.csv, and tripinfo/)
+python src/evaluate.py --p-close 0 0.05 0.1 0.15 --out outputs/eval_pclose
+python src/evaluate.py --p-close 0.1 --p-full 0 0.5 1 --out outputs/eval_pfull
+python src/evaluate.py --p-close 0.2 --max-closed 1 2 3 --out outputs/eval_maxclosed
+python src/evaluate.py --methods dqn greedy_all --p-close 0.1 --default-cap 15 30 45 --out outputs/eval_cap
+```
+
+### 4. Generate Plots
+
+```powershell
+python scripts/plot_snapshot.py
+python scripts/plot_comparaison.py
+python scripts/plot_convergence.py
+
+# Sensitivity curves from evaluate.py sweeps
+python scripts/plot_pclose.py outputs/eval_pclose/runs.csv
+python scripts/plot_pclose.py outputs/eval_pfull/runs.csv --x p_full
+python scripts/plot_pclose.py outputs/eval_maxclosed/runs.csv --x max_closed
+python scripts/plot_pclose.py outputs/eval_cap/runs.csv --x default_cap --metric trip_duration
+```
+
+## Key Parameters
+
+| Parameter | Location |
 |---|---|
-| Taille de la grille, longueur des routes, vitesse, nombre de voies | `src/build_grid.py` (`N`, `L`, `SPEED`, `LANES`) |
-| Demande de trafic | `src/build_grid.py` (appel à `randomTrips.py` : `-p`, `--fringe-factor`, `--seed`) |
-| Capacité par sens | `src/capacity.py` (`DEFAULT_CAP`, `CAP`) |
-| Proba, durée, nombre max, part de fermetures totales | `src/config.py` (`P_CLOSE`, `DURATION`, `MAX_CLOSED`, `P_FULL`) |
-| Options SUMO (rerouting, erreurs de route) | `src/config.py` (`SUMO_CMD`) |
-
-Après modification de `build_grid.py`, relancer la génération. Les capacités et les paramètres de fermeture ne demandent pas de régénérer le réseau.
+| Grid dimensions, road length, speed limit, lanes, traffic demand | `src/build_grid.py` |
+| Virtual directional capacities (`DEFAULT_CAP`, `CAP`) | `src/capacity.py` |
+| Closure probability (`P_CLOSE`), full-closure share (`P_FULL`), `DURATION`, `MAX_CLOSED`, `SUMO_CMD` | `src/config.py` |
+| Simulation horizon (`NUM_SECONDS = 3600`), step size (`DELTA_TIME = 10`), yellow/min-green times, checkpoint paths | `src/evaluate.py` |
